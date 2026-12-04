@@ -1,5 +1,7 @@
+// Assets/Scripts/ObjectManipulator.cs
 using System;
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 public class ObjectManipulator : MonoBehaviour
 {
@@ -20,13 +22,21 @@ public class ObjectManipulator : MonoBehaviour
 
     private void Update()
     {
-        Ray ray = _cam.ScreenPointToRay(Input.mousePosition);
+        if (Mouse.current == null || _cam == null) return;
 
-        if (Input.GetMouseButtonDown(0))
+        Vector2 mousePos = Mouse.current.position.ReadValue();
+        Ray ray = _cam.ScreenPointToRay(mousePos);
+
+        if (Mouse.current.leftButton.wasPressedThisFrame)
         {
-            if (Physics.Raycast(ray, out RaycastHit hit, 100f, interactableMask))
+            if (Physics.Raycast(ray, out RaycastHit hit, 200f, interactableMask))
             {
-                SelectObject(hit.collider.gameObject);
+                // Берем корневой объект префаба со слоем Interactable
+                Transform root = hit.collider.transform;
+                while (root.parent != null && root.parent.gameObject.layer == hit.collider.gameObject.layer)
+                    root = root.parent;
+
+                SelectObject(root.gameObject);
                 _dragPlane = new Plane(Vector3.up, _selected.transform.position);
                 if (_dragPlane.Raycast(ray, out float enter))
                     _dragOffset = _selected.transform.position - ray.GetPoint(enter);
@@ -34,13 +44,14 @@ public class ObjectManipulator : MonoBehaviour
             }
         }
 
-        if (_isDragging && Input.GetMouseButton(0) && _selected != null)
+        if (_isDragging && Mouse.current.leftButton.isPressed && _selected != null)
         {
             if (_dragPlane.Raycast(ray, out float enter))
                 _selected.transform.position = ray.GetPoint(enter) + _dragOffset;
         }
 
-        if (Input.GetMouseButtonUp(0)) _isDragging = false;
+        if (Mouse.current.leftButton.wasReleasedThisFrame)
+            _isDragging = false;
     }
 
     private void SelectObject(GameObject obj)
@@ -65,4 +76,3 @@ public class ObjectManipulator : MonoBehaviour
         OnObjectSelected?.Invoke(_selected);
     }
 }
-

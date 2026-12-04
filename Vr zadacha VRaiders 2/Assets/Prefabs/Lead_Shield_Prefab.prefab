@@ -10,7 +10,7 @@ PrefabInstance:
     m_Modifications:
     - target: {fileID: -8679921383154817045, guid: 5e27c8f2c01640b4caef9368f0374b4e, type: 3}
       propertyPath: m_LocalPosition.x
-      value: 3.565369
+      value: 7.130738
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 5e27c8f2c01640b4caef9368f0374b4e, type: 3}
       propertyPath: m_LocalPosition.y
@@ -62,7 +62,7 @@ PrefabInstance:
     m_AddedComponents:
     - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: 5e27c8f2c01640b4caef9368f0374b4e, type: 3}
       insertIndex: -1
-      addedObject: {fileID: 3623350885146421362}
+      addedObject: {fileID: 5110534515641150224}
     - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: 5e27c8f2c01640b4caef9368f0374b4e, type: 3}
       insertIndex: -1
       addedObject: {fileID: 7066089771208984614}
@@ -72,7 +72,7 @@ GameObject:
   m_CorrespondingSourceObject: {fileID: 919132149155446097, guid: 5e27c8f2c01640b4caef9368f0374b4e, type: 3}
   m_PrefabInstance: {fileID: 8935855242789262197}
   m_PrefabAsset: {fileID: 0}
---- !u!65 &3623350885146421362
+--- !u!65 &5110534515641150224
 BoxCollider:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
@@ -91,8 +91,8 @@ BoxCollider:
   m_ProvidesContacts: 0
   m_Enabled: 1
   serializedVersion: 3
-  m_Size: {x: 0.019, y: 0.005999999, z: 0.019999996}
-  m_Center: {x: 0, y: 0, z: 0.009999998}
+  m_Size: {x: 0.038000003, y: 0.040000003, z: 0.012000006}
+  m_Center: {x: 0, y: 0, z: 0.019999994}
 --- !u!114 &7066089771208984614
 MonoBehaviour:
   m_ObjectHideFlags: 0

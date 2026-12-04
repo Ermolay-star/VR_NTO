@@ -10,15 +10,15 @@ PrefabInstance:
     m_Modifications:
     - target: {fileID: -8679921383154817045, guid: e58b4339dd417214180c1c33924e9411, type: 3}
       propertyPath: m_LocalPosition.x
-      value: -0.26003456
+      value: -0.5200691
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: e58b4339dd417214180c1c33924e9411, type: 3}
       propertyPath: m_LocalPosition.y
-      value: 1.4
+      value: 2.8
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: e58b4339dd417214180c1c33924e9411, type: 3}
       propertyPath: m_LocalPosition.z
-      value: 2.6930087
+      value: 5.3860173
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: e58b4339dd417214180c1c33924e9411, type: 3}
       propertyPath: m_LocalRotation.w
@@ -62,7 +62,7 @@ PrefabInstance:
     m_AddedComponents:
     - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: e58b4339dd417214180c1c33924e9411, type: 3}
       insertIndex: -1
-      addedObject: {fileID: 4245246029311268187}
+      addedObject: {fileID: 3038377417894735924}
     - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: e58b4339dd417214180c1c33924e9411, type: 3}
       insertIndex: -1
       addedObject: {fileID: 2809136149205358189}
@@ -72,7 +72,7 @@ GameObject:
   m_CorrespondingSourceObject: {fileID: 919132149155446097, guid: e58b4339dd417214180c1c33924e9411, type: 3}
   m_PrefabInstance: {fileID: 5818582305298628614}
   m_PrefabAsset: {fileID: 0}
---- !u!65 &4245246029311268187
+--- !u!65 &3038377417894735924
 BoxCollider:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
@@ -91,8 +91,8 @@ BoxCollider:
   m_ProvidesContacts: 0
   m_Enabled: 1
   serializedVersion: 3
-  m_Size: {x: 0.004, y: 0.0039999993, z: 0.0039637457}
-  m_Center: {x: 0, y: 0, z: 0.00018187324}
+  m_Size: {x: 0.007999999, y: 0.007927495, z: 0.008000003}
+  m_Center: {x: 0, y: -3.7252902e-11, z: 0.00036374564}
 --- !u!114 &2809136149205358189
 MonoBehaviour:
   m_ObjectHideFlags: 0

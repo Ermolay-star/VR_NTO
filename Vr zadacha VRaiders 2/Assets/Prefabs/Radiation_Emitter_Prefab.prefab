@@ -10,15 +10,15 @@ PrefabInstance:
     m_Modifications:
     - target: {fileID: -8679921383154817045, guid: 3e1842466e364b14cbb3490bda7d9bd6, type: 3}
       propertyPath: m_LocalPosition.x
-      value: 4
+      value: 8
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 3e1842466e364b14cbb3490bda7d9bd6, type: 3}
       propertyPath: m_LocalPosition.y
-      value: 1.4
+      value: 2.8
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 3e1842466e364b14cbb3490bda7d9bd6, type: 3}
       propertyPath: m_LocalPosition.z
-      value: -2.5
+      value: -5
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 3e1842466e364b14cbb3490bda7d9bd6, type: 3}
       propertyPath: m_LocalRotation.w
@@ -62,7 +62,7 @@ PrefabInstance:
     m_AddedComponents:
     - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: 3e1842466e364b14cbb3490bda7d9bd6, type: 3}
       insertIndex: -1
-      addedObject: {fileID: 1115615295103653752}
+      addedObject: {fileID: 5941916456257872635}
     - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: 3e1842466e364b14cbb3490bda7d9bd6, type: 3}
       insertIndex: -1
       addedObject: {fileID: 7687441359982801759}
@@ -72,7 +72,7 @@ GameObject:
   m_CorrespondingSourceObject: {fileID: 919132149155446097, guid: 3e1842466e364b14cbb3490bda7d9bd6, type: 3}
   m_PrefabInstance: {fileID: 3563907714675049710}
   m_PrefabAsset: {fileID: 0}
---- !u!65 &1115615295103653752
+--- !u!65 &5941916456257872635
 BoxCollider:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
@@ -91,8 +91,8 @@ BoxCollider:
   m_ProvidesContacts: 0
   m_Enabled: 1
   serializedVersion: 3
-  m_Size: {x: 0.011, y: 0.010999998, z: 0.016899996}
-  m_Center: {x: 0, y: 0.0021999993, z: -0.0040499987}
+  m_Size: {x: 0.022000007, y: 0.033800002, z: 0.022000011}
+  m_Center: {x: 0, y: 0.0043999967, z: -0.008099999}
 --- !u!114 &7687441359982801759
 MonoBehaviour:
   m_ObjectHideFlags: 0
