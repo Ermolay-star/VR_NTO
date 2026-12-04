@@ -122,7 +122,9 @@ public class DosimeterSphere : MonoBehaviour, IPhysicsInteractable
 
 public class SecondaryEmitterRod : DosimeterSphere
 {
-    [Header("Настройки графитового стержня")]
+    [Header("Настройки графитового стержня (без цвета, 12+ лучей)")]
+    public int secondaryRayCount = 12;
+    public float secondaryRayLength = 4.5f;
     public float emissionRadius = 5.5f;
     public float ambientHeatPower = 20f;
     public float rodCoolSpeed = 12f;
@@ -130,129 +132,57 @@ public class SecondaryEmitterRod : DosimeterSphere
     public bool isActivated = false;
 
     private float _emitTimer;
-    private Material[] _rodMaterials;
-    private LineRenderer _chargeRing;
-    private Material _ringMat;
+    private LineRenderer[] _secondaryRays;
 
     protected override void Awake()
     {
-        EnsureGradient();
         _col = GetComponentInChildren(typeof(Collider)) as Collider;
 
-        Component[] rends = GetComponentsInChildren(typeof(Renderer));
-        System.Collections.ArrayList matList = new System.Collections.ArrayList();
+        // Создаем минимум 12 всенаправленных лучей вторичной эмиссии (без изменения цвета самого стержня)
+        int count = Mathf.Max(12, secondaryRayCount);
+        _secondaryRays = new LineRenderer[count];
 
-        for (int i = 0; i < rends.Length; i++)
-        {
-            Renderer r = rends[i] as Renderer;
-            if (r == null) continue;
-            Material[] mats = r.materials;
-            for (int m = 0; m < mats.Length; m++)
-            {
-                Color c = mats[m].HasProperty("_BaseColor") ? mats[m].GetColor("_BaseColor") : mats[m].color;
-                float brightness = (c.r + c.g + c.b) / 3f;
-                if (mats.Length == 1 || brightness > 0.25f || mats[m].IsKeywordEnabled("_EMISSION"))
-                {
-                    matList.Add(mats[m]);
-                }
-            }
-        }
-
-        _rodMaterials = new Material[matList.Count];
-        for (int i = 0; i < matList.Count; i++)
-            _rodMaterials[i] = matList[i] as Material;
-
-        CreateChargeIndicatorRing();
-        UpdateVisual();
-    }
-
-    private void CreateChargeIndicatorRing()
-    {
-        GameObject ringGo = new GameObject("RodChargeIndicatorRing");
-        ringGo.transform.SetParent(transform, false);
-
-        _chargeRing = ringGo.AddComponent(typeof(LineRenderer)) as LineRenderer;
         Shader shader = Shader.Find("Universal Render Pipeline/Unlit");
         if (shader == null) shader = Shader.Find("Sprites/Default");
 
-        _ringMat = new Material(shader);
-        _chargeRing.material = _ringMat;
-        _chargeRing.useWorldSpace = true;
-        _chargeRing.loop = true;
-        _chargeRing.startWidth = 0.065f;
-        _chargeRing.endWidth = 0.065f;
-        _chargeRing.positionCount = 36;
-    }
+        Material rayMat = new Material(shader);
+        Color neonViolet = new Color(0.75f, 0.15f, 1.0f, 1.0f) * 2.8f;
+        rayMat.color = neonViolet;
+        if (rayMat.HasProperty("_BaseColor"))
+            rayMat.SetColor("_BaseColor", neonViolet);
 
-    private void RefreshRingPositions()
-    {
-        if (_chargeRing == null) return;
-
-        float radius = 0.65f;
-        float ringY = transform.position.y + 0.08f;
-
-        Component[] rends = GetComponentsInChildren(typeof(Renderer));
-        for (int i = 0; i < rends.Length; i++)
+        for (int i = 0; i < count; i++)
         {
-            Renderer r = rends[i] as Renderer;
-            if (r != null && !(r is LineRenderer))
-            {
-                radius = Mathf.Max(0.35f, Mathf.Max(r.bounds.extents.x, r.bounds.extents.z) * 1.45f);
-                ringY = r.bounds.min.y + 0.05f;
-                break;
-            }
-        }
+            GameObject go = new GameObject($"RodSecondaryRay_{i}");
+            go.transform.SetParent(transform, false);
+            LineRenderer lr = go.AddComponent(typeof(LineRenderer)) as LineRenderer;
+            lr.material = rayMat;
+            lr.startWidth = 0.02f;
+            lr.endWidth = 0.005f;
+            lr.useWorldSpace = true;
+            lr.positionCount = 0;
 
-        int segments = _chargeRing.positionCount;
-        for (int i = 0; i < segments; i++)
-        {
-            float angle = (Mathf.PI * 2f * i) / segments;
-            Vector3 pt = new Vector3(
-                transform.position.x + Mathf.Cos(angle) * radius,
-                ringY,
-                transform.position.z + Mathf.Sin(angle) * radius
+            Gradient grad = new Gradient();
+            grad.SetKeys(
+                new[]
+                {
+                    new GradientColorKey(new Color(0.85f, 0.25f, 1.0f), 0f),
+                    new GradientColorKey(new Color(0.45f, 0.05f, 0.95f), 1f)
+                },
+                new[]
+                {
+                    new GradientAlphaKey(0.95f, 0f),
+                    new GradientAlphaKey(0.15f, 1f)
+                }
             );
-            _chargeRing.SetPosition(i, pt);
+            lr.colorGradient = grad;
+            _secondaryRays[i] = lr;
         }
     }
 
+    // Стержень остается в родных цветах модели без цветового отображения заряда
     protected override void UpdateVisual()
     {
-        float ratio = Mathf.Clamp01(accumulatedDose / maxVisualDose);
-        bool isChargingNow = (Time.time - _lastHitTime) <= 0.15f;
-
-        // Горит ярко-красным сразу, как только энергия пополняется от луча (или пока активна вторичная эмиссия)
-        Color col = (isChargingNow || isActivated)
-            ? new Color(1f, 0.08f, 0.05f)
-            : Color.Lerp(new Color(0f, 0.85f, 1f), new Color(1f, 0.08f, 0.05f), ratio);
-
-        float glowBoost = (isChargingNow || isActivated) ? 3.2f : (0.6f + ratio * 2.2f);
-
-        if (_rodMaterials != null)
-        {
-            for (int i = 0; i < _rodMaterials.Length; i++)
-            {
-                Material mat = _rodMaterials[i];
-                if (mat == null) continue;
-
-                mat.color = col;
-                if (mat.HasProperty("_BaseColor"))
-                    mat.SetColor("_BaseColor", col);
-                if (mat.HasProperty("_EmissionColor"))
-                {
-                    mat.EnableKeyword("_EMISSION");
-                    mat.SetColor("_EmissionColor", col * glowBoost);
-                }
-            }
-        }
-
-        if (_ringMat != null)
-        {
-            Color hdrCol = col * (glowBoost * 1.1f);
-            _ringMat.color = hdrCol;
-            if (_ringMat.HasProperty("_BaseColor"))
-                _ringMat.SetColor("_BaseColor", hdrCol);
-        }
     }
 
     public override void RegisterRayHit(float intensity, float dt)
@@ -275,50 +205,101 @@ public class SecondaryEmitterRod : DosimeterSphere
         return true;
     }
 
+    private Vector3 GetEmissionOrigin()
+    {
+        Component[] rends = GetComponentsInChildren(typeof(Renderer));
+        for (int i = 0; i < rends.Length; i++)
+        {
+            Renderer r = rends[i] as Renderer;
+            if (r != null && !(r is LineRenderer))
+                return new Vector3(r.bounds.center.x, r.bounds.min.y + r.bounds.size.y * 0.65f, r.bounds.center.z);
+        }
+        return transform.position + Vector3.up * 0.35f;
+    }
+
     protected override void Update()
     {
-        RefreshRingPositions();
-
         if (SimulationCore.Instance == null || SimulationCore.Instance.IsPaused) return;
 
         float dt = Time.deltaTime * SimulationCore.Instance.TimeScale;
 
+        // Разрядка, когда первичный луч убран
         if (Time.time - _lastHitTime > 0.12f && accumulatedDose > 0f)
         {
             accumulatedDose = Mathf.Max(0f, accumulatedDose - rodCoolSpeed * dt);
         }
 
+        // Когда внутренний заряд опустился до нижнего порога — выключаем излучение
         if (isActivated && accumulatedDose <= stopThreshold)
         {
             isActivated = false;
         }
 
-        UpdateVisual();
+        Vector3 origin = GetEmissionOrigin();
+
+        // Отрисовка 12 лучей во все стороны (упираются в стенки и проходят через дозиметры)
+        if (_secondaryRays != null)
+        {
+            int count = _secondaryRays.Length;
+            for (int i = 0; i < count; i++)
+            {
+                LineRenderer lr = _secondaryRays[i];
+                if (!isActivated)
+                {
+                    lr.positionCount = 0;
+                    continue;
+                }
+
+                float angle = (360f / count) * i;
+                Vector3 dir = Quaternion.AngleAxis(angle, Vector3.up) * Vector3.forward;
+                float dist = secondaryRayLength;
+
+                if (Physics.Raycast(origin, dir, out RaycastHit hit, secondaryRayLength))
+                {
+                    if (hit.collider.GetComponentInParent(typeof(SecondaryEmitterRod)) == null &&
+                        hit.collider.GetComponentInParent(typeof(BarrierObject)) != null)
+                    {
+                        dist = hit.distance;
+                    }
+                }
+
+                lr.positionCount = 2;
+                lr.SetPosition(0, origin);
+                lr.SetPosition(1, origin + dir * dist);
+            }
+        }
 
         if (!isActivated) return;
+
+        // Нагрев соседних дозиметров вокруг стержня
         UnityEngine.Object[] allDosimeters = FindObjectsByType(typeof(DosimeterSphere), FindObjectsSortMode.None);
         for (int i = 0; i < allDosimeters.Length; i++)
         {
             DosimeterSphere dos = allDosimeters[i] as DosimeterSphere;
             if (dos == null || dos == this || dos is SecondaryEmitterRod) continue;
+
             float dist = Vector3.Distance(
-            new Vector3(transform.position.x, 0f, transform.position.z),
-            new Vector3(dos.transform.position.x, 0f, dos.transform.position.z)
+                new Vector3(transform.position.x, 0f, transform.position.z),
+                new Vector3(dos.transform.position.x, 0f, dos.transform.position.z)
             );
+
             if (dist <= emissionRadius)
             {
                 float falloff = 1f - (dist / emissionRadius);
                 dos.RegisterRayHit(ambientHeatPower * falloff, dt);
             }
         }
+        // Выброс 3D-частиц по тем же 12 направлениям
         _emitTimer += dt;
-        if (_emitTimer >= 0.05f)
+        if (_emitTimer >= 0.06f)
         {
             _emitTimer = 0f;
-            for (int i = 0; i < 8; i++)
+            int count = _secondaryRays != null ? _secondaryRays.Length : 12;
+            for (int i = 0; i < count; i++)
             {
-                Vector3 dir = Quaternion.AngleAxis(Random.Range(0f, 360f), Vector3.up) * Vector3.forward;
-                SimulationCore.Instance.SpawnParticle(transform.position + Vector3.up * 0.2f, dir * 3.8f, 1.5f);
+                float angle = (360f / count) * i;
+                Vector3 dir = Quaternion.AngleAxis(angle, Vector3.up) * Vector3.forward;
+                SimulationCore.Instance.SpawnParticle(origin, dir * 3.8f, 1.5f);
             }
         }
     }
