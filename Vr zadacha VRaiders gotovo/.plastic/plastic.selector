@@ -1,0 +1,4 @@
+repository "Vr zadacha VRaiders 2/Vr zadacha VRaiders 2@10171688092354@cloud"
+  path "/"
+    br "/main"
+    co "/main"
