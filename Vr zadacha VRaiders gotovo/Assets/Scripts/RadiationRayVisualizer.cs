@@ -3,10 +3,11 @@ using UnityEngine;
 
 public class RadiationRayVisualizer : MonoBehaviour
 {
-    [Header("Настройки ультранеонового луча")]
+    [Header("Настройки ультранеонового луча и частиц")]
     public int rayCount = 15;
     public int maxSteps = 90;
-    public float lineWidth = 0.025f;
+    public float lineWidth = 0.022f;
+    public int particlesPerRayPerFrame = 3;
 
     private LineRenderer[] _lines;
     private Material _rayMat;
@@ -56,8 +57,19 @@ public class RadiationRayVisualizer : MonoBehaviour
     {
         if (_lines == null) return;
 
-        RadiationEmitter emitter = FindFirstObjectByType(typeof(RadiationEmitter)) as RadiationEmitter;
-        if (emitter == null || !emitter.enabled)
+        UnityEngine.Object[] allEmitters = FindObjectsByType(typeof(RadiationEmitter), FindObjectsSortMode.None);
+        RadiationEmitter emitter = null;
+        for (int e = 0; e < allEmitters.Length; e++)
+        {
+            RadiationEmitter candidate = allEmitters[e] as RadiationEmitter;
+            if (candidate != null && candidate.enabled)
+            {
+                emitter = candidate;
+                break;
+            }
+        }
+
+        if (emitter == null)
         {
             for (int i = 0; i < _lines.Length; i++) _lines[i].positionCount = 0;
             return;
@@ -74,7 +86,7 @@ public class RadiationRayVisualizer : MonoBehaviour
 
         float stepDist = platformSize / 55f;
         float castRadius = stepDist * 0.45f;
-        float dynamicWidth = Mathf.Clamp(platformSize * 0.0045f, 0.006f, 0.055f);
+        float dynamicWidth = Mathf.Clamp(platformSize * 0.0042f, 0.005f, 0.05f);
 
         Vector3 nozzlePos = emitter.GetNozzlePosition();
 
@@ -82,9 +94,8 @@ public class RadiationRayVisualizer : MonoBehaviour
         UnityEngine.Object[] mirrorComps = FindObjectsByType(typeof(MirrorObject), FindObjectsSortMode.None);
 
         int activeRays = emitter.mode == RadiationEmitter.BeamMode.Beam ? 1 : rayCount;
-        float simDt = (SimulationCore.Instance != null && !SimulationCore.Instance.IsPaused)
-            ? Time.deltaTime * SimulationCore.Instance.TimeScale
-            : 0f;
+        bool isRunning = SimulationCore.Instance != null && !SimulationCore.Instance.IsPaused;
+        float simDt = isRunning ? Time.deltaTime * SimulationCore.Instance.TimeScale : 0f;
 
         Vector3[] pointsBuffer = new Vector3[maxSteps + 2];
 
@@ -150,7 +161,6 @@ public class RadiationRayVisualizer : MonoBehaviour
 
                             Vector3 exactHitPoint = hit.distance > 0f ? hit.point : pos + move.normalized * (dist * 0.5f);
 
-                            // 1. Отражающее зеркало
                             MirrorObject mirror = hit.collider.GetComponentInParent(typeof(MirrorObject)) as MirrorObject;
                             if (mirror != null && mirror != lastReflectedMirror)
                             {
@@ -170,7 +180,6 @@ public class RadiationRayVisualizer : MonoBehaviour
                                 break;
                             }
 
-                            // 2. Стенки / Бетон / Глухой экран
                             BarrierObject barrier = hit.collider.GetComponentInParent(typeof(BarrierObject)) as BarrierObject;
                             if (barrier != null)
                             {
@@ -194,7 +203,6 @@ public class RadiationRayVisualizer : MonoBehaviour
                                 break;
                             }
 
-                            // 3. Камера замедлителя
                             ModeratorZone modZone = hit.collider.GetComponentInParent(typeof(ModeratorZone)) as ModeratorZone;
                             if (modZone != null)
                             {
@@ -204,7 +212,6 @@ public class RadiationRayVisualizer : MonoBehaviour
                                 continue;
                             }
 
-                            // 4. Графитовый стержень
                             SecondaryEmitterRod rod = hit.collider.GetComponentInParent(typeof(SecondaryEmitterRod)) as SecondaryEmitterRod;
                             if (rod != null)
                             {
@@ -215,7 +222,6 @@ public class RadiationRayVisualizer : MonoBehaviour
                                 break;
                             }
 
-                            // 5. Дозиметр
                             DosimeterSphere dosimeter = hit.collider.GetComponentInParent(typeof(DosimeterSphere)) as DosimeterSphere;
                             if (dosimeter != null)
                             {
@@ -226,7 +232,6 @@ public class RadiationRayVisualizer : MonoBehaviour
                             }
                         }
                     }
-                    // Резервная проверка попадания в зеркало по плоскости XZ (на случай если луч прошел над/под коллайдером)
                     if (!stopped && !reflectedThisStep && mirrorComps != null)
                     {
                         Vector3 nextPos = pos + move;
@@ -267,6 +272,23 @@ public class RadiationRayVisualizer : MonoBehaviour
             lr.positionCount = pointCount;
             for (int p = 0; p < pointCount; p++)
                 lr.SetPosition(p, pointsBuffer[p]);
+            if (isRunning && pointCount > 1)
+            {
+                int spawnCount = emitter.mode == RadiationEmitter.BeamMode.Beam ? particlesPerRayPerFrame * 4 : particlesPerRayPerFrame;
+                for (int s = 0; s < spawnCount; s++)
+                {
+                    int segIdx = UnityEngine.Random.Range(0, pointCount - 1);
+                    float t = UnityEngine.Random.value;
+                    Vector3 pA = pointsBuffer[segIdx];
+                    Vector3 pB = pointsBuffer[segIdx + 1];
+                    Vector3 segVec = pB - pA;
+                    if (segVec.sqrMagnitude < 0.00001f) continue;
+                    Vector3 spawnPt = Vector3.Lerp(pA, pB, t) + UnityEngine.Random.insideUnitSphere * 0.025f;
+                    Vector3 partVel = segVec.normalized * (emitter.particleSpeed * 1.15f);
+                    float shortLife = Mathf.Clamp(segVec.magnitude / Mathf.Max(0.5f, emitter.particleSpeed), 0.12f, 0.45f);
+                    SimulationCore.Instance.SpawnParticle(spawnPt, partVel, emitter.sourcePower, shortLife);
+                }
+            }
         }
     }
     private Vector3 ComputeRayDirection(RadiationEmitter emitter, int index, int total)

@@ -27,7 +27,9 @@ public class SimulationCore : MonoBehaviour
     [Header("Рендеринг частиц (GPU Instancing)")]
     public Mesh particleMesh;
     public Material particleMaterial;
-    public int maxParticles = 5000;
+    public int maxParticles = 12000;
+    public float minParticleScale = 0.008f;
+    public float maxParticleScale = 0.024f;
 
     [Header("Параметры симуляции")]
     public bool IsPaused { get; set; }
@@ -35,9 +37,11 @@ public class SimulationCore : MonoBehaviour
 
     private ParticleData[] _particles;
     private Matrix4x4[] _matrices;
-    private IPhysicsInteractable[] _interactables = new IPhysicsInteractable[256];
+    private int _searchCursor = 0;
+
+    private IPhysicsInteractable[] _interactables = new IPhysicsInteractable[512];
     private int _interactableCount = 0;
-    private MagnetField[] _magnets = new MagnetField[64];
+    private MagnetField[] _magnets = new MagnetField[128];
     private int _magnetCount = 0;
 
     private void Awake()
@@ -45,6 +49,15 @@ public class SimulationCore : MonoBehaviour
         Instance = this;
         _particles = new ParticleData[maxParticles];
         _matrices = new Matrix4x4[maxParticles];
+
+        // Если меш не назначен — берем встроенный минимальный квад/икосферу
+        if (particleMesh == null)
+        {
+            GameObject tmp = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            MeshFilter mf = tmp.GetComponent(typeof(MeshFilter)) as MeshFilter;
+            if (mf != null) particleMesh = mf.sharedMesh;
+            Destroy(tmp);
+        }
     }
 
     public void RegisterObject(IPhysicsInteractable obj)
@@ -91,20 +104,24 @@ public class SimulationCore : MonoBehaviour
         }
     }
 
-    public void SpawnParticle(Vector3 pos, Vector3 vel, float initialIntensity, float charge = 1f)
+    // Быстрый циклический спавн за O(1) для максимального FPS при тысячах частиц
+    public void SpawnParticle(Vector3 pos, Vector3 vel, float initialIntensity, float maxLife = 1.4f, float charge = 1f)
     {
-        for (int i = 0; i < maxParticles; i++)
+        for (int attempt = 0; attempt < 32; attempt++)
         {
-            if (!_particles[i].IsActive)
+            int idx = _searchCursor;
+            _searchCursor = (_searchCursor + 1) % maxParticles;
+
+            if (!_particles[idx].IsActive)
             {
-                _particles[i] = new ParticleData
+                _particles[idx] = new ParticleData
                 {
                     Position = pos,
                     Velocity = vel,
                     Intensity = initialIntensity,
                     Charge = charge,
                     LifeTime = 0f,
-                    MaxLifeTime = UnityEngine.Random.Range(3f, 5.5f),
+                    MaxLifeTime = maxLife,
                     IsActive = true
                 };
                 return;
@@ -131,19 +148,14 @@ public class SimulationCore : MonoBehaviour
                     continue;
                 }
 
-                // Сила Лоренца от электромагнитов: F = q[v x B]
+                // Сила Лоренца от включенных электромагнитов
                 Vector3 totalAccel = Vector3.zero;
                 for (int m = 0; m < _magnetCount; m++)
                 {
-                    if (_magnets[m] != null)
+                    if (_magnets[m] != null && _magnets[m].enabled)
                         totalAccel += _magnets[m].GetLorentzAcceleration(p.Position, p.Velocity, p.Charge);
                 }
                 p.Velocity += totalAccel * dt;
-
-                // Затухание интенсивности по закону обратных квадратов I ~ 1 / r^2
-                float speed = p.Velocity.magnitude;
-                float r = speed * p.LifeTime;
-                p.Intensity = Mathf.Max(0.05f, p.Intensity / (1f + r * r * 0.02f * dt));
 
                 Vector3 step = p.Velocity * dt;
                 float dist = step.magnitude;
@@ -160,7 +172,9 @@ public class SimulationCore : MonoBehaviour
                 p.Position += step;
             }
 
-            float scale = Mathf.Clamp(0.06f * (p.Intensity / 10f), 0.015f, 0.09f);
+            // Самый компактный масштаб частиц для плотного потока и высокого FPS
+            float lifeFade = 1f - (p.LifeTime / Mathf.Max(0.05f, p.MaxLifeTime));
+            float scale = Mathf.Clamp(minParticleScale + (maxParticleScale - minParticleScale) * lifeFade * (p.Intensity / 12f), minParticleScale, maxParticleScale);
             _matrices[activeCount] = Matrix4x4.TRS(p.Position, Quaternion.identity, Vector3.one * scale);
             activeCount++;
         }

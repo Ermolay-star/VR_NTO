@@ -86,12 +86,13 @@ public class DosimeterSphere : MonoBehaviour, IPhysicsInteractable
 
     protected virtual void Update()
     {
-        if (SimulationCore.Instance != null && SimulationCore.Instance.IsPaused) return;
+        if (SimulationCore.Instance == null || SimulationCore.Instance.IsPaused) return;
 
         if (Time.time - _lastHitTime > 0.12f && accumulatedDose > 0f)
         {
             float coolSpeed = heatSpeed * 0.1f;
-            accumulatedDose = Mathf.Max(0f, accumulatedDose - coolSpeed * Time.deltaTime * SimulationCore.Instance.TimeScale);
+            float timeScale = SimulationCore.Instance != null ? SimulationCore.Instance.TimeScale : 1f;
+            accumulatedDose = Mathf.Max(0f, accumulatedDose - coolSpeed * Time.deltaTime * timeScale);
             UpdateVisual();
         }
     }
@@ -138,7 +139,6 @@ public class SecondaryEmitterRod : DosimeterSphere
     {
         _col = GetComponentInChildren(typeof(Collider)) as Collider;
 
-        // Создаем минимум 12 всенаправленных лучей вторичной эмиссии (без изменения цвета самого стержня)
         int count = Mathf.Max(12, secondaryRayCount);
         _secondaryRays = new LineRenderer[count];
 
@@ -180,7 +180,6 @@ public class SecondaryEmitterRod : DosimeterSphere
         }
     }
 
-    // Стержень остается в родных цветах модели без цветового отображения заряда
     protected override void UpdateVisual()
     {
     }
@@ -223,13 +222,11 @@ public class SecondaryEmitterRod : DosimeterSphere
 
         float dt = Time.deltaTime * SimulationCore.Instance.TimeScale;
 
-        // Разрядка, когда первичный луч убран
         if (Time.time - _lastHitTime > 0.12f && accumulatedDose > 0f)
         {
             accumulatedDose = Mathf.Max(0f, accumulatedDose - rodCoolSpeed * dt);
         }
 
-        // Когда внутренний заряд опустился до нижнего порога — выключаем излучение
         if (isActivated && accumulatedDose <= stopThreshold)
         {
             isActivated = false;
@@ -237,13 +234,14 @@ public class SecondaryEmitterRod : DosimeterSphere
 
         Vector3 origin = GetEmissionOrigin();
 
-        // Отрисовка 12 лучей во все стороны (упираются в стенки и проходят через дозиметры)
         if (_secondaryRays != null)
         {
             int count = _secondaryRays.Length;
             for (int i = 0; i < count; i++)
             {
                 LineRenderer lr = _secondaryRays[i];
+                if (lr == null) continue;
+
                 if (!isActivated)
                 {
                     lr.positionCount = 0;
@@ -271,7 +269,6 @@ public class SecondaryEmitterRod : DosimeterSphere
 
         if (!isActivated) return;
 
-        // Нагрев соседних дозиметров вокруг стержня
         UnityEngine.Object[] allDosimeters = FindObjectsByType(typeof(DosimeterSphere), FindObjectsSortMode.None);
         for (int i = 0; i < allDosimeters.Length; i++)
         {
@@ -289,7 +286,7 @@ public class SecondaryEmitterRod : DosimeterSphere
                 dos.RegisterRayHit(ambientHeatPower * falloff, dt);
             }
         }
-        // Выброс 3D-частиц по тем же 12 направлениям
+
         _emitTimer += dt;
         if (_emitTimer >= 0.06f)
         {
