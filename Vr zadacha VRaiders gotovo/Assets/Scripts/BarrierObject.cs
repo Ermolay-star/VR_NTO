@@ -6,22 +6,24 @@ public class BarrierObject : MonoBehaviour, IPhysicsInteractable
 
     [Header("Настройки преграды")]
     public BarrierType type = BarrierType.ExponentialAttenuation;
-    [Range(0.1f, 10f)] public float density = 3.5f;
+    [Range(0.1f, 10f)] public float density = 2.5f;
     [Range(0.1f, 5f)] public float thickness = 1.0f;
+
+    public const float AttenuationScale = 0.55f;
 
     private Collider _col;
     public Bounds WorldBounds => _col != null ? _col.bounds : new Bounds(transform.position, Vector3.one);
 
     private void Awake()
     {
-        _col = GetComponentInChildren(typeof(Collider)) as Collider;
+        _col = GetComponentInChildren<Collider>();
 
         // Вытягиваем коллайдеры строго по МИРОВОЙ вертикали (вверх), учитывая поворот -90° из Blender
         Vector3 localUp = transform.InverseTransformDirection(Vector3.up);
-        Component[] boxes = GetComponentsInChildren(typeof(BoxCollider));
+        BoxCollider[] boxes = GetComponentsInChildren<BoxCollider>();
         for (int i = 0; i < boxes.Length; i++)
         {
-            BoxCollider box = boxes[i] as BoxCollider;
+            BoxCollider box = boxes[i];
             if (box != null)
             {
                 Vector3 sz = box.size;
@@ -33,28 +35,49 @@ public class BarrierObject : MonoBehaviour, IPhysicsInteractable
         }
     }
 
-    private void OnEnable() => SimulationCore.Instance?.RegisterObject(this);
-    private void OnDisable() => SimulationCore.Instance?.UnregisterObject(this);
+    private void OnEnable()
+    {
+        if (SimulationCore.Instance != null)
+            SimulationCore.Instance.RegisterObject(this);
+    }
+
+    private void OnDisable()
+    {
+        if (SimulationCore.Instance != null)
+            SimulationCore.Instance.UnregisterObject(this);
+    }
+
+    public float GetTransmissionFactor()
+    {
+        if (type == BarrierType.SolidOpaque) return 0f;
+        // Префабы из Blender имеют базовый localScale = 100
+        float normScaleX = transform.localScale.x > 10f ? transform.localScale.x * 0.01f : transform.localScale.x;
+        float realThickness = thickness * Mathf.Max(0.2f, normScaleX);
+        return Mathf.Exp(-density * realThickness * AttenuationScale);
+    }
 
     public bool Interact(ref ParticleData particle, Vector3 hitPoint, Vector3 hitNormal, float deltaTime)
     {
         if (type == BarrierType.SolidOpaque)
         {
             particle.Intensity = 0f;
+            particle.BaseIntensity = 0f;
             return true;
         }
 
-        float realThickness = thickness * Mathf.Max(0.2f, transform.localScale.x);
-        float attenuation = Mathf.Exp(-density * realThickness * 2.2f);
+        float attenuation = GetTransmissionFactor();
+        particle.BaseIntensity *= attenuation;
         particle.Intensity *= attenuation;
 
-        if (particle.Intensity < 1.2f)
+        if (particle.Intensity < 0.8f)
         {
             particle.Intensity = 0f;
+            particle.BaseIntensity = 0f;
             return true;
         }
 
-        particle.Position = hitPoint + particle.Velocity.normalized * 0.05f;
+        if (particle.Velocity.sqrMagnitude > 0.0001f)
+            particle.Position = hitPoint + particle.Velocity.normalized * 0.05f;
         return false;
     }
 }

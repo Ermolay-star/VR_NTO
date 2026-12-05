@@ -490,6 +490,7 @@ GameObject:
   - component: {fileID: 294392242}
   - component: {fileID: 294392241}
   - component: {fileID: 294392240}
+  - component: {fileID: 294392245}
   m_Layer: 0
   m_Name: DebugUI_Canvas
   m_TagString: Untagged
@@ -567,6 +568,7 @@ Canvas:
   m_OverridePixelPerfect: 0
   m_SortingBucketNormalizedSize: 0
   m_VertexColorAlwaysGammaSpace: 0
+  m_UseReflectionProbes: 0
   m_AdditionalShaderChannelsFlag: 0
   m_UpdateRectTransformForStandalone: 0
   m_SortingLayerID: 0
@@ -601,6 +603,20 @@ RectTransform:
   m_AnchoredPosition: {x: 0, y: 0}
   m_SizeDelta: {x: 0, y: 0}
   m_Pivot: {x: 0, y: 0}
+--- !u!114 &294392245
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 294392239}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 8a6b697239f0ee24981bf0a411030cfa, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::DebugUIController
+  fpsStatsText: {fileID: 0}
+  selectedTitleText: {fileID: 0}
 --- !u!1 &607941187
 GameObject:
   m_ObjectHideFlags: 0
@@ -777,7 +793,7 @@ Light:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 780825147}
   m_Enabled: 1
-  serializedVersion: 12
+  serializedVersion: 13
   m_Type: 1
   m_Color: {r: 1, g: 0.95686275, b: 0.8392157, a: 1}
   m_Intensity: 1
@@ -829,7 +845,7 @@ Light:
   m_UseBoundingSphereOverride: 0
   m_UseViewFrustumForShadowCasterCull: 1
   m_ForceVisible: 0
-  m_ShadowRadius: 0
+  m_ShapeRadius: 0
   m_ShadowAngle: 0
   m_LightUnit: 1
   m_LuxAtDistance: 1
@@ -1109,8 +1125,7 @@ MonoBehaviour:
     m_HorizontalOverflow: 0
     m_VerticalOverflow: 0
     m_LineSpacing: 1
-  m_Text: "\u041A\u043B\u0438\u043A\u043D\u0438\u0442\u0435 \u043F\u043E \u043E\u0431\u044A\u0435\u043A\u0442\u0443
-    \u0434\u043B\u044F \u0432\u044B\u0431\u043E\u0440\u0430"
+  m_Text: "\u041A\u043B\u0438\u043A\u043D\u0438\u0442\u0435 \u043F\u043E \u043E\u0431\u044A\u0435\u043A\u0442\u0443 \u0434\u043B\u044F \u0432\u044B\u0431\u043E\u0440\u0430"
 --- !u!222 &938685028
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -1303,6 +1318,7 @@ MonoBehaviour:
   rayCount: 15
   maxSteps: 90
   lineWidth: 0.02
+  particlesPerRayPerFrame: 3
 --- !u!114 &973718169
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1318,6 +1334,8 @@ MonoBehaviour:
   particleMesh: {fileID: 2224206871856348073, guid: c04bf6d4c776a994985c34444f27fc24, type: 3}
   particleMaterial: {fileID: 2100000, guid: 89b776ff27d7fa441a8163caa238fcd1, type: 2}
   maxParticles: 5000
+  minParticleScale: 0.008
+  maxParticleScale: 0.024
   TimeScale: 1
 --- !u!4 &973718170
 Transform:

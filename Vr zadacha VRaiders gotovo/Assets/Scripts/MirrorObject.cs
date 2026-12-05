@@ -6,18 +6,22 @@ public class MirrorObject : MonoBehaviour, IPhysicsInteractable
     public bool isDeviceEnabled = true;
 
     private Collider _col;
+    private Renderer _cachedRenderer;
+
     public Bounds WorldBounds => _col != null ? _col.bounds : new Bounds(transform.position, Vector3.one);
+    public Collider PrimaryCollider => _col;
 
     private void Awake()
     {
-        _col = GetComponentInChildren(typeof(Collider)) as Collider;
+        _col = GetComponentInChildren<Collider>();
+        _cachedRenderer = GetComponentInChildren<Renderer>();
 
         // Вытягиваем коллайдер зеркала строго по МИРОВОЙ вертикали, чтобы поднятый луч никогда не пролетал над ним
         Vector3 localUp = transform.InverseTransformDirection(Vector3.up);
-        Component[] boxes = GetComponentsInChildren(typeof(BoxCollider));
+        BoxCollider[] boxes = GetComponentsInChildren<BoxCollider>();
         for (int i = 0; i < boxes.Length; i++)
         {
-            BoxCollider box = boxes[i] as BoxCollider;
+            BoxCollider box = boxes[i];
             if (box != null)
             {
                 Vector3 sz = box.size;
@@ -29,35 +33,37 @@ public class MirrorObject : MonoBehaviour, IPhysicsInteractable
         }
     }
 
-    private void OnEnable() => SimulationCore.Instance?.RegisterObject(this);
-    private void OnDisable() => SimulationCore.Instance?.UnregisterObject(this);
+    private void OnEnable()
+    {
+        if (SimulationCore.Instance != null)
+            SimulationCore.Instance.RegisterObject(this);
+    }
+
+    private void OnDisable()
+    {
+        if (SimulationCore.Instance != null)
+            SimulationCore.Instance.UnregisterObject(this);
+    }
 
     // Вычисляет точную нормаль зеркальной плоскости в горизонтальной плоскости (X, Z)
     public Vector3 GetMirrorPlaneNormal(Vector3 incomingVelocity)
     {
-        // У плоского зеркала одна горизонтальная ось короткая (толщина рамы), а другая длинная (ширина стекла).
-        // Нормаль стекла всегда совпадает с короткой горизонтальной осью!
         Vector3 n = Vector3.forward;
 
-        Component[] rends = GetComponentsInChildren(typeof(Renderer));
-        if (rends.Length > 0)
+        if (_cachedRenderer != null)
         {
-            Renderer r = rends[0] as Renderer;
-            if (r != null)
-            {
-                Vector3 localSize = r.localBounds.size;
-                Vector3 axisX = new Vector3(transform.right.x, 0f, transform.right.z);
-                Vector3 axisY = new Vector3(transform.up.x, 0f, transform.up.z);
-                Vector3 axisZ = new Vector3(transform.forward.x, 0f, transform.forward.z);
+            Vector3 localSize = _cachedRenderer.localBounds.size;
+            Vector3 axisX = new Vector3(transform.right.x, 0f, transform.right.z);
+            Vector3 axisY = new Vector3(transform.up.x, 0f, transform.up.z);
+            Vector3 axisZ = new Vector3(transform.forward.x, 0f, transform.forward.z);
 
-                float lenX = axisX.sqrMagnitude > 0.05f ? localSize.x : 99999f;
-                float lenY = axisY.sqrMagnitude > 0.05f ? localSize.y : 99999f;
-                float lenZ = axisZ.sqrMagnitude > 0.05f ? localSize.z : 99999f;
+            float lenX = axisX.sqrMagnitude > 0.05f ? localSize.x : 99999f;
+            float lenY = axisY.sqrMagnitude > 0.05f ? localSize.y : 99999f;
+            float lenZ = axisZ.sqrMagnitude > 0.05f ? localSize.z : 99999f;
 
-                if (lenX <= lenY && lenX <= lenZ) n = axisX;
-                else if (lenY <= lenX && lenY <= lenZ) n = axisY;
-                else n = axisZ;
-            }
+            if (lenX <= lenY && lenX <= lenZ) n = axisX;
+            else if (lenY <= lenX && lenY <= lenZ) n = axisY;
+            else n = axisZ;
         }
 
         if (n.sqrMagnitude < 0.001f) n = Vector3.forward;

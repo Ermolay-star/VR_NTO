@@ -145,7 +145,7 @@ public class ProjectAutoBuilder : EditorWindow
             {
                 float t = 0.12f;
                 AddWallCollider(instance, c + new Vector3(0, -s.y * 0.45f, 0), new Vector3(s.x, s.y * t, s.z));
-                AddWallCollider(instance, c + new Vector3(0, s.y * 0.45f, 0), new Vector3(s.x, s.y * t, s.z));
+                // Сторона +Y (после -90° по X смотрит в +Z) остаётся открытой для входа луча
                 AddWallCollider(instance, c + new Vector3(-s.x * 0.45f, 0, 0), new Vector3(s.x * t, s.y, s.z));
                 AddWallCollider(instance, c + new Vector3(s.x * 0.45f, 0, 0), new Vector3(s.x * t, s.y, s.z));
                 AddWallCollider(instance, c + new Vector3(0, 0, -s.z * 0.45f), new Vector3(s.x, s.y, s.z * t));

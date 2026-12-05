@@ -7,9 +7,11 @@ public class ExperimentHintsUI : MonoBehaviour
     private Text _hintText;
     private int _currentTipIndex;
     private bool _hintsDisabled = true;
+    private float _checkTimer;
 
     private Material _ghostGreenMat;
-    private readonly List<GhostTarget> _activeGhosts = new();
+    private ScenePresetManager _presetManager;
+    private readonly List<GhostTarget> _activeGhosts = new List<GhostTarget>(4);
 
     private class GhostTarget
     {
@@ -29,10 +31,18 @@ public class ExperimentHintsUI : MonoBehaviour
 
     private void Start()
     {
+        _presetManager = FindAnyObjectByType<ScenePresetManager>();
         CreateGhostMaterial();
         InitTips();
         BuildHintPanel();
         SetNoHintsMode();
+    }
+
+    private void OnDestroy()
+    {
+        ClearGhosts();
+        if (_ghostGreenMat != null)
+            Destroy(_ghostGreenMat);
     }
 
     private void CreateGhostMaterial()
@@ -41,9 +51,14 @@ public class ExperimentHintsUI : MonoBehaviour
         if (shader == null) shader = Shader.Find("Standard");
 
         _ghostGreenMat = new Material(shader);
-        _ghostGreenMat.color = new Color(0.1f, 1f, 0.3f, 0.35f);
+        Color ghostCol = new Color(0.1f, 1f, 0.3f, 0.35f);
+        _ghostGreenMat.color = ghostCol;
+        if (_ghostGreenMat.HasProperty("_BaseColor"))
+            _ghostGreenMat.SetColor("_BaseColor", ghostCol);
 
         _ghostGreenMat.SetFloat("_Surface", 1f);
+        _ghostGreenMat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+        _ghostGreenMat.SetOverrideTag("RenderType", "Transparent");
         _ghostGreenMat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
         _ghostGreenMat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
         _ghostGreenMat.SetInt("_ZWrite", 0);
@@ -101,11 +116,12 @@ public class ExperimentHintsUI : MonoBehaviour
         var bg = panelGo.AddComponent<Image>();
         bg.color = new Color(0.08f, 0.12f, 0.18f, 0.88f);
 
+        // Размещаем в правом нижнем углу, чтобы не перекрывать SandboxSpawnPanel в правом верхнем углу
         var rt = panelGo.GetComponent<RectTransform>();
-        rt.anchorMin = new Vector2(1, 1);
-        rt.anchorMax = new Vector2(1, 1);
-        rt.pivot = new Vector2(1, 1);
-        rt.anchoredPosition = new Vector2(-15, -15);
+        rt.anchorMin = new Vector2(1, 0);
+        rt.anchorMax = new Vector2(1, 0);
+        rt.pivot = new Vector2(1, 0);
+        rt.anchoredPosition = new Vector2(-15, 15);
         rt.sizeDelta = new Vector2(360, 155);
 
         var textGo = new GameObject("HintText");
@@ -162,6 +178,7 @@ public class ExperimentHintsUI : MonoBehaviour
         txt.alignment = TextAnchor.MiddleCenter;
         txt.color = Color.white;
         txt.text = label;
+        txt.raycastTarget = false;
 
         var trt = txtGo.GetComponent<RectTransform>();
         trt.anchorMin = Vector2.zero;
@@ -177,6 +194,11 @@ public class ExperimentHintsUI : MonoBehaviour
             _hintText.text = "<b>Режим свободного эксперимента</b>\nПодсказки и зеленые метки скрыты.\nНажмите <b>«Вперед ->»</b>, чтобы открыть идеи опытов.";
     }
 
+    public void ClearActiveHints()
+    {
+        ClearGhosts();
+    }
+
     private void ShowTip(int index)
     {
         _hintsDisabled = false;
@@ -184,21 +206,21 @@ public class ExperimentHintsUI : MonoBehaviour
         ClearGhosts();
 
         var tip = _tips[_currentTipIndex];
-        var mgr = FindFirstObjectByType<ScenePresetManager>();
-        if (mgr == null) return;
+        if (_presetManager == null)
+            _presetManager = FindAnyObjectByType<ScenePresetManager>();
+        if (_presetManager == null) return;
 
-        // Автоматически загружаем сцену, в которой есть нужный для эксперимента объект!
-        mgr.LoadPreset(tip.SceneIndex);
+        _presetManager.LoadPreset(tip.SceneIndex);
 
         if (_hintText != null)
             _hintText.text = $"[{_currentTipIndex + 1}/{_tips.Length}] {tip.TitleAndText}";
 
         foreach (var t in tip.Targets)
         {
-            GameObject prefab = GetPrefabByKey(mgr, t.prefabKey);
+            GameObject prefab = GetPrefabByKey(_presetManager, t.prefabKey);
             if (prefab == null) continue;
 
-            GameObject ghost = mgr.SpawnGhostPreview(prefab, t.normPos, t.rot, t.scale, _ghostGreenMat);
+            GameObject ghost = _presetManager.SpawnGhostPreview(prefab, t.normPos, t.rot, t.scale, _ghostGreenMat);
             if (ghost != null)
             {
                 _activeGhosts.Add(new GhostTarget
@@ -229,6 +251,13 @@ public class ExperimentHintsUI : MonoBehaviour
     {
         if (_activeGhosts.Count == 0) return;
 
+        _checkTimer += Time.unscaledDeltaTime;
+        if (_checkTimer < 0.15f) return;
+        _checkTimer = 0f;
+
+        if (_presetManager == null) return;
+        IReadOnlyList<GameObject> spawned = _presetManager.SpawnedObjects;
+
         for (int i = _activeGhosts.Count - 1; i >= 0; i--)
         {
             var g = _activeGhosts[i];
@@ -239,14 +268,16 @@ public class ExperimentHintsUI : MonoBehaviour
             }
 
             bool placed = false;
-            foreach (var obj in FindObjectsByType<Transform>(FindObjectsSortMode.None))
+            for (int s = 0; s < spawned.Count; s++)
             {
-                if (obj.gameObject == g.GhostObject) continue;
+                GameObject obj = spawned[s];
+                if (obj == null || obj == g.GhostObject) continue;
                 if (obj.name.Contains(g.RequiredNameContains))
                 {
-                    Vector2 p1 = new Vector2(obj.position.x, obj.position.z);
-                    Vector2 p2 = new Vector2(g.TargetPos.x, g.TargetPos.z);
-                    if (Vector2.Distance(p1, p2) < 0.8f)
+                    Vector3 p = obj.transform.position;
+                    float dx = p.x - g.TargetPos.x;
+                    float dz = p.z - g.TargetPos.z;
+                    if (dx * dx + dz * dz < 0.64f)
                     {
                         placed = true;
                         break;
@@ -266,8 +297,11 @@ public class ExperimentHintsUI : MonoBehaviour
 
     private void ClearGhosts()
     {
-        foreach (var g in _activeGhosts)
-            if (g.GhostObject != null) Destroy(g.GhostObject);
+        for (int i = 0; i < _activeGhosts.Count; i++)
+        {
+            if (_activeGhosts[i].GhostObject != null)
+                Destroy(_activeGhosts[i].GhostObject);
+        }
         _activeGhosts.Clear();
     }
 }

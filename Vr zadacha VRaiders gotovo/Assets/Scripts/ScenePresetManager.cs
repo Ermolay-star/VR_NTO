@@ -1,10 +1,15 @@
+using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem.UI;
 using UnityEngine.UI;
 
-public class ScenePresetManager : MonoBehaviour
+public class ScenePresetManager : MonoBehaviour, ISimulationFacade
 {
+    public event Action<int> OnPresetLoaded;
+    public event Action<string> OnStatusMessage;
+
     [Header("Префабы из ваших FBX")]
     public GameObject emitterPrefab;
     public GameObject concretePrefab;
@@ -16,7 +21,7 @@ public class ScenePresetManager : MonoBehaviour
     public GameObject rodPrefab;
     public GameObject dosimeterPrefab;
 
-    [Header("Ссылки на UI")]
+    [Header("Ссылки на UI (передаются в DebugUIController, опционально)")]
     public Text fpsStatsText;
     public Text selectedTitleText;
     public Slider param1Slider;
@@ -28,227 +33,126 @@ public class ScenePresetManager : MonoBehaviour
     public float blenderFixAngleX = -90f;
     public float dosimeterFixAngleX = 0f;
 
-    private GameObject[] _spawnedObjects = new GameObject[256];
-    private int _spawnedCount = 0;
-    private GameObject _currentSelectedObj;
-    private GameObject _sandboxPanel;
+    private readonly List<GameObject> _spawnedObjects = new List<GameObject>(64);
+    private ObjectManipulator _manipulator;
+    private ExperimentHintsUI _hintsUI;
     private int _sandboxSpawnCounter = 0;
+    private int _currentPresetIndex = 0;
 
     private Bounds _platformBounds;
     private float _unitScale = 1f;
-    private float _fpsTimer;
-    private int _frameCount;
+
+    public IReadOnlyList<GameObject> SpawnedObjects => _spawnedObjects;
+    public int CurrentPresetIndex => _currentPresetIndex;
+    public bool IsPaused => SimulationCore.Instance != null && SimulationCore.Instance.IsPaused;
+    public float TimeScale => SimulationCore.Instance != null ? SimulationCore.Instance.TimeScale : 1f;
 
     private void Start()
     {
+        _manipulator = FindAnyObjectByType<ObjectManipulator>();
         EnsureEventSystem();
-        EnsureRuntimeUI();
-        BindUIButtons();
+        AttachOptionalUIModule();
         DetectPlatformBounds();
-
-        if (SimulationCore.Instance != null)
-            SimulationCore.Instance.OnStatsUpdated += UpdateSimStats;
-        ObjectManipulator.OnObjectSelected += OnObjectSelected;
-
-        if (sceneDropdown != null)
-            sceneDropdown.onValueChanged.AddListener(LoadPreset);
-        if (emitterModeDropdown != null)
-            emitterModeDropdown.onValueChanged.AddListener(ChangeEmitterMode);
-
         LoadPreset(0);
     }
 
     private void EnsureEventSystem()
     {
-        EventSystem es = FindFirstObjectByType(typeof(EventSystem)) as EventSystem;
+        EventSystem es = FindAnyObjectByType<EventSystem>();
         if (es == null)
         {
             GameObject esGo = new GameObject("EventSystem");
-            es = esGo.AddComponent(typeof(EventSystem)) as EventSystem;
+            es = esGo.AddComponent<EventSystem>();
         }
 
-        InputSystemUIInputModule uiMod = es.GetComponent(typeof(InputSystemUIInputModule)) as InputSystemUIInputModule;
+        InputSystemUIInputModule uiMod = es.GetComponent<InputSystemUIInputModule>();
         if (uiMod == null)
-            uiMod = es.gameObject.AddComponent(typeof(InputSystemUIInputModule)) as InputSystemUIInputModule;
+            uiMod = es.gameObject.AddComponent<InputSystemUIInputModule>();
 
         if (uiMod.actionsAsset == null)
             uiMod.AssignDefaultActions();
-
-        GameObject canvasObj = GameObject.Find("DebugUI_Canvas");
-        if (canvasObj != null && canvasObj.GetComponent(typeof(GraphicRaycaster)) == null)
-            canvasObj.AddComponent(typeof(GraphicRaycaster));
     }
 
-    private void EnsureRuntimeUI()
+    private void AttachOptionalUIModule()
     {
         GameObject canvasObj = GameObject.Find("DebugUI_Canvas");
-        if (canvasObj == null) return;
+        if (canvasObj == null || !canvasObj.activeInHierarchy) return;
 
-        if (GameObject.Find("Btn_Свободный режим") == null)
-            CreateRuntimeButton(canvasObj.transform, "Btn_Свободный режим", "Свободный режим", new Vector2(535, -125), 165, new Color(0.35f, 0.18f, 0.52f, 0.95f));
+        if (canvasObj.GetComponent<GraphicRaycaster>() == null)
+            canvasObj.AddComponent<GraphicRaycaster>();
 
-        if (GameObject.Find("Btn_Вкл. прибор") == null)
-            CreateRuntimeButton(canvasObj.transform, "Btn_Вкл. прибор", "Вкл. прибор", new Vector2(15, -260), 160, new Color(0.12f, 0.42f, 0.25f, 0.95f));
+        _hintsUI = canvasObj.GetComponent<ExperimentHintsUI>();
 
-        if (GameObject.Find("Btn_Выкл. прибор") == null)
-            CreateRuntimeButton(canvasObj.transform, "Btn_Выкл. прибор", "Выкл. прибор", new Vector2(185, -260), 170, new Color(0.48f, 0.16f, 0.16f, 0.95f));
+        DebugUIController uiCtrl = canvasObj.GetComponent<DebugUIController>();
+        if (uiCtrl == null)
+            uiCtrl = canvasObj.AddComponent<DebugUIController>();
 
-        _sandboxPanel = GameObject.Find("SandboxSpawnPanel");
-        if (_sandboxPanel == null)
-            BuildSandboxPalettePanel(canvasObj.transform);
+        if (uiCtrl.fpsStatsText == null) uiCtrl.fpsStatsText = fpsStatsText;
+        if (uiCtrl.selectedTitleText == null) uiCtrl.selectedTitleText = selectedTitleText;
     }
 
-    private void BuildSandboxPalettePanel(Transform canvasTransform)
+    public RadiationEmitter GetPrimaryEmitter()
     {
-        _sandboxPanel = new GameObject("SandboxSpawnPanel");
-        _sandboxPanel.transform.SetParent(canvasTransform, false);
-
-        Image bg = _sandboxPanel.AddComponent(typeof(Image)) as Image;
-        bg.color = new Color(0.08f, 0.11f, 0.16f, 0.92f);
-
-        RectTransform rt = _sandboxPanel.GetComponent(typeof(RectTransform)) as RectTransform;
-        rt.anchorMin = new Vector2(1, 1);
-        rt.anchorMax = new Vector2(1, 1);
-        rt.pivot = new Vector2(1, 1);
-        rt.anchoredPosition = new Vector2(-15, -15);
-        rt.sizeDelta = new Vector2(225, 460);
-
-        GameObject titleGo = new GameObject("Title");
-        titleGo.transform.SetParent(_sandboxPanel.transform, false);
-        Text title = titleGo.AddComponent(typeof(Text)) as Text;
-        title.font = Resources.GetBuiltinResource(typeof(Font), "LegacyRuntime.ttf") as Font;
-        title.fontSize = 14;
-        title.fontStyle = FontStyle.Bold;
-        title.color = new Color(0.75f, 0.45f, 1f);
-        title.alignment = TextAnchor.MiddleCenter;
-        title.text = "КОНСТРУКТОР СЦЕНЫ";
-        RectTransform trt = titleGo.GetComponent(typeof(RectTransform)) as RectTransform;
-        trt.anchorMin = new Vector2(0, 1); trt.anchorMax = new Vector2(1, 1);
-        trt.pivot = new Vector2(0.5f, 1); trt.anchoredPosition = new Vector2(0, -8);
-        trt.sizeDelta = new Vector2(0, 28);
-
-        CreatePanelSpawnButton(_sandboxPanel.transform, "Btn_Spawn_Dosimeter", "+ Дозиметр-стенд", -42, new Color(0.16f, 0.30f, 0.45f, 0.95f));
-        CreatePanelSpawnButton(_sandboxPanel.transform, "Btn_Spawn_Concrete", "+ Бетонный блок", -82, new Color(0.22f, 0.26f, 0.32f, 0.95f));
-        CreatePanelSpawnButton(_sandboxPanel.transform, "Btn_Spawn_Lead", "+ Глухой экран (Свинец)", -122, new Color(0.22f, 0.26f, 0.32f, 0.95f));
-        CreatePanelSpawnButton(_sandboxPanel.transform, "Btn_Spawn_Mirror", "+ Отражающее зеркало", -162, new Color(0.16f, 0.34f, 0.42f, 0.95f));
-        CreatePanelSpawnButton(_sandboxPanel.transform, "Btn_Spawn_Magnet", "+ Электромагнит", -202, new Color(0.32f, 0.20f, 0.45f, 0.95f));
-        CreatePanelSpawnButton(_sandboxPanel.transform, "Btn_Spawn_Moderator", "+ Камера замедлителя", -242, new Color(0.16f, 0.36f, 0.34f, 0.95f));
-        CreatePanelSpawnButton(_sandboxPanel.transform, "Btn_Spawn_Rod", "+ Графитовый стержень", -282, new Color(0.36f, 0.24f, 0.16f, 0.95f));
-        CreatePanelSpawnButton(_sandboxPanel.transform, "Btn_Spawn_Box", "+ Защитный бокс", -322, new Color(0.22f, 0.26f, 0.32f, 0.95f));
-        CreatePanelSpawnButton(_sandboxPanel.transform, "Btn_Spawn_Emitter", "+ Излучатель", -362, new Color(0.28f, 0.16f, 0.48f, 0.95f));
-        CreatePanelSpawnButton(_sandboxPanel.transform, "Btn_Sandbox_Clear", "Очистить всё", -410, new Color(0.55f, 0.15f, 0.15f, 0.95f));
-
-        _sandboxPanel.SetActive(false);
+        if (SimulationCore.Instance != null && SimulationCore.Instance.Emitters.Count > 0)
+            return SimulationCore.Instance.Emitters[0];
+        return null;
     }
 
-    private void CreatePanelSpawnButton(Transform parent, string objName, string label, float posY, Color bgColor)
+    public void SetPaused(bool paused)
     {
-        GameObject btnGo = new GameObject(objName);
-        btnGo.transform.SetParent(parent, false);
-        Image img = btnGo.AddComponent(typeof(Image)) as Image;
-        img.color = bgColor;
-        btnGo.AddComponent(typeof(Button));
-
-        RectTransform rt = btnGo.GetComponent(typeof(RectTransform)) as RectTransform;
-        rt.anchorMin = new Vector2(0.5f, 1); rt.anchorMax = new Vector2(0.5f, 1);
-        rt.pivot = new Vector2(0.5f, 1); rt.anchoredPosition = new Vector2(0, posY);
-        rt.sizeDelta = new Vector2(200, 32);
-
-        GameObject txtGo = new GameObject("Label");
-        txtGo.transform.SetParent(btnGo.transform, false);
-        Text txt = txtGo.AddComponent(typeof(Text)) as Text;
-        txt.font = Resources.GetBuiltinResource(typeof(Font), "LegacyRuntime.ttf") as Font;
-        txt.fontSize = 12;
-        txt.color = Color.white;
-        txt.alignment = TextAnchor.MiddleCenter;
-        txt.text = label;
-        txt.raycastTarget = false;
-
-        RectTransform trt = txtGo.GetComponent(typeof(RectTransform)) as RectTransform;
-        trt.anchorMin = Vector2.zero; trt.anchorMax = Vector2.one;
-        trt.anchoredPosition = Vector2.zero; trt.sizeDelta = Vector2.zero;
+        if (SimulationCore.Instance != null)
+            SimulationCore.Instance.IsPaused = paused;
     }
 
-    private void CreateRuntimeButton(Transform parent, string objName, string label, Vector2 pos, float width, Color bgColor)
+    public void TogglePause()
     {
-        GameObject btnGo = new GameObject(objName);
-        btnGo.transform.SetParent(parent, false);
-        Image img = btnGo.AddComponent(typeof(Image)) as Image;
-        img.color = bgColor;
-        btnGo.AddComponent(typeof(Button));
-
-        RectTransform rt = btnGo.GetComponent(typeof(RectTransform)) as RectTransform;
-        rt.anchorMin = new Vector2(0, 1); rt.anchorMax = new Vector2(0, 1);
-        rt.pivot = new Vector2(0, 1); rt.anchoredPosition = pos;
-        rt.sizeDelta = new Vector2(width, 35);
-
-        GameObject txtGo = new GameObject("Label");
-        txtGo.transform.SetParent(btnGo.transform, false);
-        Text txt = txtGo.AddComponent(typeof(Text)) as Text;
-        txt.font = Resources.GetBuiltinResource(typeof(Font), "LegacyRuntime.ttf") as Font;
-        txt.fontSize = 13;
-        txt.color = Color.white;
-        txt.alignment = TextAnchor.MiddleCenter;
-        txt.text = label;
-        txt.raycastTarget = false;
-
-        RectTransform trt = txtGo.GetComponent(typeof(RectTransform)) as RectTransform;
-        trt.anchorMin = Vector2.zero; trt.anchorMax = Vector2.one;
-        trt.anchoredPosition = Vector2.zero; trt.sizeDelta = Vector2.zero;
+        if (SimulationCore.Instance != null)
+            SimulationCore.Instance.IsPaused = !SimulationCore.Instance.IsPaused;
     }
 
-    private void BindUIButtons()
+    public void RestartSimulation()
     {
-        BindButton("Btn_Сцена 1: Бетон", () => LoadPreset(0));
-        BindButton("Btn_Сцена 2: Зеркало+Магниты", () => LoadPreset(1));
-        BindButton("Btn_Сцена 3: Стержень", () => LoadPreset(2));
-        BindButton("Btn_Свободный режим", () => LoadPreset(3));
-
-        BindButton("Btn_Режим: Луч", () => SetEmitterBeamMode(RadiationEmitter.BeamMode.Beam));
-        BindButton("Btn_Режим: Конус", () => SetEmitterBeamMode(RadiationEmitter.BeamMode.Cone));
-        BindButton("Btn_Режим: Всенапр.", () => SetEmitterBeamMode(RadiationEmitter.BeamMode.Omnidirectional));
-
-        BindButton("Btn_Пауза / Пуск", TogglePause);
-        BindButton("Btn_Рестарт", RestartCurrent);
-
-        BindButton("Btn_Вкл. прибор", () => SetSelectedDeviceState(true));
-        BindButton("Btn_Выкл. прибор", () => SetSelectedDeviceState(false));
-        BindButton("Btn_Spawn_Dosimeter", () => SpawnSandboxItem(dosimeterPrefab, "Dosimeter"));
-        BindButton("Btn_Spawn_Concrete", () => SpawnSandboxItem(concretePrefab, "Concrete_Block"));
-        BindButton("Btn_Spawn_Lead", () => SpawnSandboxItem(leadShieldPrefab, "Lead_Shield"));
-        BindButton("Btn_Spawn_Mirror", () => SpawnSandboxItem(mirrorPrefab, "Reflection_Mirror"));
-        BindButton("Btn_Spawn_Magnet", () => SpawnSandboxItem(leadMagnetPrefab, "Electromagnet"));
-        BindButton("Btn_Spawn_Moderator", () => SpawnSandboxItem(moderatorPrefab, "Gas_Moderator"));
-        BindButton("Btn_Spawn_Rod", () => SpawnSandboxItem(rodPrefab, "Graphite_Rod"));
-        BindButton("Btn_Spawn_Box", () => SpawnSandboxItem(boxPrefab, "Containment_Box"));
-        BindButton("Btn_Spawn_Emitter", () => SpawnSandboxItem(emitterPrefab, "Radiation_Emitter"));
-        BindButton("Btn_Sandbox_Clear", ClearAllSpawned);
+        if (SimulationCore.Instance != null)
+            SimulationCore.Instance.ResetSimulation();
     }
-    private void BindButton(string buttonName, UnityEngine.Events.UnityAction action)
+
+    public void RestartCurrent() => RestartSimulation();
+
+    public void SetTimeScale(float scale)
     {
-        GameObject canvasObj = GameObject.Find("DebugUI_Canvas");
-        if (canvasObj == null) return;
-        Transform found = FindChildRecursive(canvasObj.transform, buttonName);
-        if (found != null)
+        if (SimulationCore.Instance != null)
+            SimulationCore.Instance.TimeScale = Mathf.Clamp(scale, 0.1f, 3f);
+    }
+
+    public void SetEmitterBeamMode(RadiationEmitter.BeamMode mode)
+    {
+        if (SimulationCore.Instance != null)
         {
-            Button btn = found.GetComponent(typeof(Button)) as Button;
-            if (btn != null)
+            IReadOnlyList<RadiationEmitter> emitters = SimulationCore.Instance.Emitters;
+            for (int i = 0; i < emitters.Count; i++)
             {
-                btn.onClick.RemoveAllListeners();
-                btn.onClick.AddListener(action);
+                if (emitters[i] != null)
+                    emitters[i].SetBeamMode(mode);
             }
         }
     }
-    private Transform FindChildRecursive(Transform parent, string name)
+
+    public void SpawnSandboxItem(string itemKey)
     {
-        if (parent.name == name) return parent;
-        for (int i = 0; i < parent.childCount; i++)
+        switch (itemKey)
         {
-            Transform res = FindChildRecursive(parent.GetChild(i), name);
-            if (res != null) return res;
+            case "dosimeter": SpawnSandboxItem(dosimeterPrefab, "Dosimeter"); break;
+            case "concrete": SpawnSandboxItem(concretePrefab, "Concrete_Block"); break;
+            case "lead": SpawnSandboxItem(leadShieldPrefab, "Lead_Shield"); break;
+            case "mirror": SpawnSandboxItem(mirrorPrefab, "Reflection_Mirror"); break;
+            case "magnet": SpawnSandboxItem(leadMagnetPrefab, "Electromagnet"); break;
+            case "moderator": SpawnSandboxItem(moderatorPrefab, "Gas_Moderator"); break;
+            case "rod": SpawnSandboxItem(rodPrefab, "Graphite_Rod"); break;
+            case "box": SpawnSandboxItem(boxPrefab, "Containment_Box"); break;
+            case "emitter": SpawnSandboxItem(emitterPrefab, "Radiation_Emitter"); break;
         }
-        return null;
     }
+
     public void SpawnSandboxItem(GameObject prefab, string baseName)
     {
         if (prefab == null) return;
@@ -259,80 +163,131 @@ public class ScenePresetManager : MonoBehaviour
         GameObject created = SpawnOnPlatform(prefab, new Vector3(offsetX, 0f, offsetZ), rot, Vector3.one, $"{baseName}_{_sandboxSpawnCounter}");
         if (created != null && prefab == leadMagnetPrefab)
         {
-            MagnetField mf = created.GetComponent(typeof(MagnetField)) as MagnetField;
+            MagnetField mf = created.GetComponent<MagnetField>();
             if (mf != null) mf.magneticFieldB = new Vector3(0f, 6.5f, 0f);
         }
-        if (selectedTitleText != null && created != null)
-            selectedTitleText.text = $"Добавлено: {created.name}";
+        if (created != null)
+            OnStatusMessage?.Invoke($"Добавлено: {created.name}");
     }
+
+    public void DeleteObject(GameObject target)
+    {
+        if (target == null) return;
+        if (_manipulator != null)
+            _manipulator.ClearSelection();
+        _spawnedObjects.Remove(target);
+        Destroy(target);
+        OnStatusMessage?.Invoke("Объект удалён");
+    }
+
     public void ClearAllSpawned()
     {
-        _currentSelectedObj = null;
+        if (_manipulator != null)
+            _manipulator.ClearSelection();
+
         _sandboxSpawnCounter = 0;
-        for (int i = 0; i < _spawnedCount; i++)
+
+        for (int i = 0; i < _spawnedObjects.Count; i++)
         {
             if (_spawnedObjects[i] != null)
                 Destroy(_spawnedObjects[i]);
-            _spawnedObjects[i] = null;
         }
-        _spawnedCount = 0;
-        SimulationCore.Instance?.ResetSimulation();
+        _spawnedObjects.Clear();
+
+        if (SimulationCore.Instance != null)
+            SimulationCore.Instance.ResetSimulation();
     }
-    public void SetSelectedDeviceState(bool turnOn)
+
+    public void SetSelectedDeviceState(GameObject target, bool turnOn)
     {
-        if (_currentSelectedObj == null)
+        if (target == null)
         {
-            if (selectedTitleText != null)
-                selectedTitleText.text = "Сначала кликните по прибору!";
+            OnStatusMessage?.Invoke("Сначала кликните по прибору!");
             return;
         }
-        RadiationEmitter emitter = _currentSelectedObj.GetComponentInParent(typeof(RadiationEmitter)) as RadiationEmitter;
+
+        RadiationEmitter emitter = target.GetComponentInParent<RadiationEmitter>();
         if (emitter != null) emitter.enabled = turnOn;
-        MagnetField magnet = _currentSelectedObj.GetComponentInParent(typeof(MagnetField)) as MagnetField;
+
+        MagnetField magnet = target.GetComponentInParent<MagnetField>();
         if (magnet != null)
         {
             magnet.enabled = turnOn;
-            magnet.magneticFieldB = turnOn ? new Vector3(0, 7f, 0) : Vector3.zero;
+            if (turnOn && magnet.magneticFieldB.sqrMagnitude <= 1e-6f)
+                magnet.magneticFieldB = new Vector3(0f, 7f, 0f);
         }
-        MirrorObject mirror = _currentSelectedObj.GetComponentInParent(typeof(MirrorObject)) as MirrorObject;
+
+        MirrorObject mirror = target.GetComponentInParent<MirrorObject>();
         if (mirror != null) mirror.isDeviceEnabled = turnOn;
-        ModeratorZone mod = _currentSelectedObj.GetComponentInParent(typeof(ModeratorZone)) as ModeratorZone;
+
+        ModeratorZone mod = target.GetComponentInParent<ModeratorZone>();
         if (mod != null) mod.enabled = turnOn;
-        SecondaryEmitterRod rod = _currentSelectedObj.GetComponentInParent(typeof(SecondaryEmitterRod)) as SecondaryEmitterRod;
+
+        SecondaryEmitterRod rod = target.GetComponentInParent<SecondaryEmitterRod>();
         if (rod != null)
         {
             rod.enabled = turnOn;
-            if (!turnOn) rod.ResetDose();
+            if (!turnOn)
+            {
+                rod.ResetDose();
+                rod.isActivated = false;
+            }
         }
-        DosimeterSphere dos = _currentSelectedObj.GetComponentInParent(typeof(DosimeterSphere)) as DosimeterSphere;
-        if (dos != null) dos.enabled = turnOn;
-        if (selectedTitleText != null)
-            selectedTitleText.text = $"{_currentSelectedObj.name}: {(turnOn ? "ВКЛЮЧЕН" : "ОТКЛЮЧЕН")}";
+
+        DosimeterSphere dos = target.GetComponentInParent<DosimeterSphere>();
+        if (dos != null && !(dos is SecondaryEmitterRod))
+            dos.enabled = turnOn;
+
+        OnStatusMessage?.Invoke($"{target.name}: {(turnOn ? "ВКЛЮЧЕН" : "ОТКЛЮЧЕН")}");
     }
-    private void SetEmitterBeamMode(RadiationEmitter.BeamMode mode)
+
+    public void RebuildDosimeterGrid(int countX, int countZ, float spacing, float scale)
     {
-        UnityEngine.Object[] emitters = FindObjectsByType(typeof(RadiationEmitter), FindObjectsSortMode.None);
-        for (int i = 0; i < emitters.Length; i++)
+        for (int i = _spawnedObjects.Count - 1; i >= 0; i--)
         {
-            RadiationEmitter emitter = emitters[i] as RadiationEmitter;
-            if (emitter != null)
-                emitter.SetBeamMode(mode);
+            GameObject obj = _spawnedObjects[i];
+            if (obj == null)
+            {
+                _spawnedObjects.RemoveAt(i);
+                continue;
+            }
+
+            DosimeterSphere d = obj.GetComponent<DosimeterSphere>();
+            if (d != null && !(d is SecondaryEmitterRod) && obj.name != "Box_Dosimeter")
+            {
+                _spawnedObjects.RemoveAt(i);
+                Destroy(obj);
+            }
+        }
+
+        float startX = 1.5f;
+        float halfZ = ((countZ - 1) * spacing) * 0.5f;
+        Vector3 s = Vector3.one * scale;
+        for (int ix = 0; ix < countX; ix++)
+        {
+            for (int iz = 0; iz < countZ; iz++)
+            {
+                float x = startX + ix * spacing;
+                float z = -halfZ + iz * spacing;
+                if (Mathf.Abs(x) <= 7.2f && Mathf.Abs(z) <= 7.2f)
+                    SpawnOnPlatform(dosimeterPrefab, new Vector3(x, 0f, z), Vector3.zero, s, "Dosimeter");
+            }
         }
     }
+
     private void DetectPlatformBounds()
     {
         GameObject plat = GameObject.Find("Lab_Platform");
         if (plat != null)
         {
-            Component[] renderers = plat.GetComponentsInChildren(typeof(Renderer));
+            Renderer[] renderers = plat.GetComponentsInChildren<Renderer>();
             if (renderers.Length > 0)
             {
-                Renderer first = renderers[0] as Renderer;
-                _platformBounds = first.bounds;
-                for (int i = 0; i < renderers.Length; i++)
+                _platformBounds = renderers[0].bounds;
+                for (int i = 1; i < renderers.Length; i++)
                 {
-                    Renderer r = renderers[i] as Renderer;
-                    if (r != null) _platformBounds.Encapsulate(r.bounds);
+                    if (renderers[i] != null)
+                        _platformBounds.Encapsulate(renderers[i].bounds);
                 }
                 _unitScale = Mathf.Min(_platformBounds.size.x, _platformBounds.size.z) / 16f;
                 if (_unitScale <= 0.001f) _unitScale = 1f;
@@ -342,184 +297,181 @@ public class ScenePresetManager : MonoBehaviour
         _platformBounds = new Bounds(Vector3.zero, new Vector3(16f, 0.2f, 16f));
         _unitScale = 1f;
     }
-    private void OnDestroy()
-    {
-        if (SimulationCore.Instance != null)
-            SimulationCore.Instance.OnStatsUpdated -= UpdateSimStats;
-        ObjectManipulator.OnObjectSelected -= OnObjectSelected;
-    }
-    private void Update()
-    {
-        _frameCount++;
-        _fpsTimer += Time.unscaledDeltaTime;
-        if (_fpsTimer >= 0.5f && fpsStatsText != null)
-        {
-            float fps = _frameCount / _fpsTimer;
-            float cpuMs = Time.unscaledDeltaTime * 1000f;
-            fpsStatsText.text = $"FPS: {fps:F0} | CPU frame: {cpuMs:F1} ms";
-            _frameCount = 0;
-            _fpsTimer = 0f;
-        }
-    }
-    private void UpdateSimStats(int particles, int objects)
-    {
-        if (fpsStatsText != null && fpsStatsText.text.Contains("|"))
-        {
-            string basePart = fpsStatsText.text.Split('\n')[0];
-            fpsStatsText.text = $"{basePart}\nЧастиц: {particles} | Объектов: {objects}";
-        }
-    }
-    public void TogglePause()
-    {
-        if (SimulationCore.Instance != null)
-            SimulationCore.Instance.IsPaused = !SimulationCore.Instance.IsPaused;
-    }
-    public void RestartCurrent()
-    {
-        SimulationCore.Instance?.ResetSimulation();
-    }
-    private void ChangeEmitterMode(int modeIndex)
-    {
-        SetEmitterBeamMode((RadiationEmitter.BeamMode)modeIndex);
-    }
-    private void OnObjectSelected(GameObject obj)
-    {
-        _currentSelectedObj = obj;
-        if (selectedTitleText != null)
-            selectedTitleText.text = obj != null ? $"Выбрано: {obj.name}" : "Кликните по объекту";
-    }
+
     public void LoadPreset(int index)
     {
+        if (_hintsUI != null)
+            _hintsUI.ClearActiveHints();
+
+        _currentPresetIndex = index;
         ClearAllSpawned();
-        if (_sandboxPanel != null)
-            _sandboxPanel.SetActive(index == 3);
+
         if (index == 0) BuildScene1_Concrete();
         else if (index == 1) BuildScene2_MirrorAndMagnets();
         else if (index == 2) BuildScene3_SecondaryEmission();
         else BuildFreeSandboxMode();
+
+        OnPresetLoaded?.Invoke(index);
     }
+
     private void BuildFreeSandboxMode()
     {
         GameObject em = SpawnOnPlatform(emitterPrefab, new Vector3(-5.5f, 0f, 0f), new Vector3(0, 90, 0), Vector3.one, "Emitter_Main");
         if (em != null)
         {
-            RadiationEmitter re = em.GetComponent(typeof(RadiationEmitter)) as RadiationEmitter;
+            RadiationEmitter re = em.GetComponent<RadiationEmitter>();
             if (re != null) re.mode = RadiationEmitter.BeamMode.Beam;
         }
-        if (selectedTitleText != null)
-            selectedTitleText.text = "Свободный режим: добавляйте модели справа";
+        OnStatusMessage?.Invoke("Свободный режим: добавляйте модели справа");
     }
+
     private GameObject SpawnOnPlatform(GameObject prefab, Vector3 normPos, Vector3 rot, Vector3 scaleMult, string objName)
     {
         if (prefab == null) return null;
         Vector3 worldPos = new Vector3(
-        _platformBounds.center.x + normPos.x * _unitScale,
-        _platformBounds.max.y + 0.02f,
-        _platformBounds.center.z + normPos.z * _unitScale
+            _platformBounds.center.x + normPos.x * _unitScale,
+            _platformBounds.max.y + 0.02f,
+            _platformBounds.center.z + normPos.z * _unitScale
         );
         float fixX = (prefab == dosimeterPrefab) ? dosimeterFixAngleX : blenderFixAngleX;
         Quaternion baseBlenderFix = Quaternion.Euler(fixX, 0f, 0f);
         GameObject go = Instantiate(prefab, worldPos, Quaternion.Euler(rot) * baseBlenderFix);
         go.transform.localScale = Vector3.Scale(go.transform.localScale, scaleMult);
         go.name = objName;
-        Component[] rends = go.GetComponentsInChildren(typeof(Renderer));
+
+        Renderer[] rends = go.GetComponentsInChildren<Renderer>();
         if (rends.Length > 0)
         {
-            Renderer first = rends[0] as Renderer;
-            Bounds b = first.bounds;
-            for (int i = 0; i < rends.Length; i++)
+            Bounds b = rends[0].bounds;
+            for (int i = 1; i < rends.Length; i++)
             {
-                Renderer r = rends[i] as Renderer;
-                if (r != null) b.Encapsulate(r.bounds);
+                if (rends[i] != null) b.Encapsulate(rends[i].bounds);
             }
             float lift = (_platformBounds.max.y + 0.02f) - b.min.y;
             go.transform.position += new Vector3(0f, lift, 0f);
         }
-        if (_spawnedCount < _spawnedObjects.Length)
-        {
-            _spawnedObjects[_spawnedCount] = go;
-            _spawnedCount++;
-        }
+
+        _spawnedObjects.Add(go);
         return go;
     }
+
     private void BuildDosimeterGrid(float startX, float endX, float startZ, float endZ, float step)
     {
         for (float x = startX; x <= endX; x += step)
             for (float z = startZ; z <= endZ; z += step)
                 SpawnOnPlatform(dosimeterPrefab, new Vector3(x, 0f, z), Vector3.zero, Vector3.one, "Dosimeter");
     }
+
     private void BuildScene1_Concrete()
     {
         GameObject em = SpawnOnPlatform(emitterPrefab, new Vector3(-5.5f, 0f, 0f), new Vector3(0, 90, 0), Vector3.one, "Emitter");
         if (em != null)
         {
-            RadiationEmitter re = em.GetComponent(typeof(RadiationEmitter)) as RadiationEmitter;
-            if (re != null) re.mode = RadiationEmitter.BeamMode.Cone;
+            RadiationEmitter re = em.GetComponent<RadiationEmitter>();
+            if (re != null)
+            {
+                re.mode = RadiationEmitter.BeamMode.Cone;
+                re.coneAngle = 85f; // Покрывает все три блока разной толщины одновременно
+            }
         }
         SpawnOnPlatform(concretePrefab, new Vector3(-1.5f, 0f, -3f), Vector3.zero, new Vector3(0.4f, 1f, 1f), "Concrete_Thin");
         SpawnOnPlatform(concretePrefab, new Vector3(-1.5f, 0f, 0f), Vector3.zero, new Vector3(0.9f, 1f, 1f), "Concrete_Medium");
         SpawnOnPlatform(concretePrefab, new Vector3(-1.5f, 0f, 3f), Vector3.zero, new Vector3(1.6f, 1f, 1f), "Concrete_Thick");
         BuildDosimeterGrid(1.5f, 6.5f, -4.5f, 4.5f, 1.5f);
     }
+
     private void BuildScene2_MirrorAndMagnets()
     {
-        GameObject em = SpawnOnPlatform(emitterPrefab, new Vector3(-5f, 0f, -4.5f), new Vector3(0, 180, 0), Vector3.one, "Emitter");
+        // Поворот 0° по Y -> луч идёт строго по +Z в сторону Mirror_45 (-5, 2.5)
+        GameObject em = SpawnOnPlatform(emitterPrefab, new Vector3(-5f, 0f, -4.5f), Vector3.zero, Vector3.one, "Emitter");
         if (em != null)
         {
-            RadiationEmitter re = em.GetComponent(typeof(RadiationEmitter)) as RadiationEmitter;
+            RadiationEmitter re = em.GetComponent<RadiationEmitter>();
             if (re != null) re.mode = RadiationEmitter.BeamMode.Beam;
         }
+
         SpawnOnPlatform(mirrorPrefab, new Vector3(-5f, 0f, 2.5f), new Vector3(0, 135, 0), Vector3.one, "Mirror_45");
-        GameObject m1 = SpawnOnPlatform(leadMagnetPrefab, new Vector3(-0.5f, 0f, 2.5f), Vector3.zero, Vector3.one, "Magnet_Active");
+
+        GameObject m1 = SpawnOnPlatform(leadMagnetPrefab, new Vector3(0.5f, 0f, 1.0f), Vector3.zero, Vector3.one, "Magnet_Active");
         if (m1 != null)
         {
-            MagnetField mf = m1.GetComponent(typeof(MagnetField)) as MagnetField;
-            if (mf != null) mf.magneticFieldB = new Vector3(0, 7f, 0);
+            MagnetField mf = m1.GetComponent<MagnetField>();
+            if (mf != null)
+            {
+                mf.magneticFieldB = new Vector3(0, -1.05f, 0);
+                mf.radius = 5.0f;
+            }
         }
+
         GameObject m2 = SpawnOnPlatform(leadMagnetPrefab, new Vector3(3.5f, 0f, 5.5f), Vector3.zero, Vector3.one, "Magnet_Off_1");
         if (m2 != null)
         {
-            MagnetField mf = m2.GetComponent(typeof(MagnetField)) as MagnetField;
+            MagnetField mf = m2.GetComponent<MagnetField>();
             if (mf != null)
             {
-                mf.magneticFieldB = Vector3.zero;
+                mf.magneticFieldB = new Vector3(0, 7f, 0);
                 mf.enabled = false;
             }
         }
+
         GameObject m3 = SpawnOnPlatform(leadMagnetPrefab, new Vector3(5.8f, 0f, 5.5f), Vector3.zero, Vector3.one, "Magnet_Off_2");
         if (m3 != null)
         {
-            MagnetField mf = m3.GetComponent(typeof(MagnetField)) as MagnetField;
+            MagnetField mf = m3.GetComponent<MagnetField>();
             if (mf != null)
             {
-                mf.magneticFieldB = Vector3.zero;
+                mf.magneticFieldB = new Vector3(0, 7f, 0);
                 mf.enabled = false;
             }
         }
+
         if (leadShieldPrefab != null)
             SpawnOnPlatform(leadShieldPrefab, new Vector3(-1f, 0f, -3.5f), Vector3.zero, Vector3.one, "Lead_Shield");
-        SpawnOnPlatform(boxPrefab, new Vector3(4.5f, 0f, -2.5f), new Vector3(0, 35, 0), Vector3.one, "Containment_Box");
-        SpawnOnPlatform(dosimeterPrefab, new Vector3(4.5f, 0f, -2.5f), Vector3.zero, Vector3.one * 0.8f, "Box_Dosimeter");
+
+        // Закрытая с 5 сторон коробка открыта навстречу искривлённому магнитом потоку, дозиметр по центру внутри
+        GameObject box = SpawnOnPlatform(boxPrefab, new Vector3(4.5f, 0f, -2.5f), new Vector3(0, 135, 0), Vector3.one * 1.15f, "Containment_Box");
+        GameObject boxDos = SpawnOnPlatform(dosimeterPrefab, new Vector3(4.5f, 0f, -2.5f), Vector3.zero, Vector3.one * 0.95f, "Box_Dosimeter");
+        if (box != null && boxDos != null)
+        {
+            Renderer boxRend = box.GetComponentInChildren<Renderer>();
+            Renderer dosRend = boxDos.GetComponentInChildren<Renderer>();
+            if (boxRend != null && dosRend != null)
+            {
+                Vector3 c = boxRend.bounds.center;
+                Vector3 dc = dosRend.bounds.center;
+                boxDos.transform.position += new Vector3(c.x - dc.x, 0f, c.z - dc.z);
+            }
+        }
     }
+
     private void BuildScene3_SecondaryEmission()
     {
         GameObject em = SpawnOnPlatform(emitterPrefab, new Vector3(-5.5f, 0f, 0f), new Vector3(0, 90, 0), Vector3.one, "Emitter");
         if (em != null)
         {
-            RadiationEmitter re = em.GetComponent(typeof(RadiationEmitter)) as RadiationEmitter;
+            RadiationEmitter re = em.GetComponent<RadiationEmitter>();
             if (re != null) re.mode = RadiationEmitter.BeamMode.Beam;
         }
         SpawnOnPlatform(moderatorPrefab, new Vector3(-2f, 0f, 0f), Vector3.zero, Vector3.one, "Gas_Moderator");
         SpawnOnPlatform(rodPrefab, new Vector3(1.5f, 0f, 0f), Vector3.zero, Vector3.one, "Graphite_Rod");
-        BuildDosimeterGrid(-1f, 5f, -4f, 4f, 2f);
+
+        for (float x = 0.5f; x <= 5.5f; x += 2f)
+        {
+            for (float z = -4f; z <= 4f; z += 2f)
+            {
+                if (Mathf.Abs(x - 1.5f) < 0.9f && Mathf.Abs(z) < 0.9f) continue;
+                SpawnOnPlatform(dosimeterPrefab, new Vector3(x, 0f, z), Vector3.zero, Vector3.one, "Dosimeter");
+            }
+        }
     }
+
     public GameObject SpawnGhostPreview(GameObject prefab, Vector3 normPos, Vector3 rot, Vector3 scaleMult, Material ghostMat)
     {
         if (prefab == null) return null;
         Vector3 worldPos = new Vector3(
-        _platformBounds.center.x + normPos.x * _unitScale,
-        _platformBounds.max.y + 0.02f,
-        _platformBounds.center.z + normPos.z * _unitScale
+            _platformBounds.center.x + normPos.x * _unitScale,
+            _platformBounds.max.y + 0.02f,
+            _platformBounds.center.z + normPos.z * _unitScale
         );
         float fixX = (prefab == dosimeterPrefab) ? dosimeterFixAngleX : blenderFixAngleX;
         Quaternion baseBlenderFix = Quaternion.Euler(fixX, 0f, 0f);
@@ -527,14 +479,17 @@ public class ScenePresetManager : MonoBehaviour
         ghost.name = "GhostPreview_" + prefab.name;
         ghost.layer = 0;
         ghost.transform.localScale = Vector3.Scale(ghost.transform.localScale, scaleMult);
-        Component[] cols = ghost.GetComponentsInChildren(typeof(Collider));
+
+        Collider[] cols = ghost.GetComponentsInChildren<Collider>();
         for (int i = 0; i < cols.Length; i++) Destroy(cols[i]);
-        Component[] scripts = ghost.GetComponentsInChildren(typeof(MonoBehaviour));
+
+        MonoBehaviour[] scripts = ghost.GetComponentsInChildren<MonoBehaviour>();
         for (int i = 0; i < scripts.Length; i++) Destroy(scripts[i]);
-        Component[] rends = ghost.GetComponentsInChildren(typeof(Renderer));
+
+        Renderer[] rends = ghost.GetComponentsInChildren<Renderer>();
         for (int i = 0; i < rends.Length; i++)
         {
-            Renderer rend = rends[i] as Renderer;
+            Renderer rend = rends[i];
             if (rend != null)
             {
                 Material[] mats = new Material[rend.sharedMaterials.Length];
@@ -542,18 +497,18 @@ public class ScenePresetManager : MonoBehaviour
                 rend.materials = mats;
             }
         }
+
         if (rends.Length > 0)
         {
-            Renderer first = rends[0] as Renderer;
-            Bounds b = first.bounds;
-            for (int i = 0; i < rends.Length; i++)
+            Bounds b = rends[0].bounds;
+            for (int i = 1; i < rends.Length; i++)
             {
-                Renderer r = rends[i] as Renderer;
-                if (r != null) b.Encapsulate(r.bounds);
+                if (rends[i] != null) b.Encapsulate(rends[i].bounds);
             }
             float lift = (_platformBounds.max.y + 0.02f) - b.min.y;
             ghost.transform.position += new Vector3(0f, lift, 0f);
         }
+
         return ghost;
     }
 }

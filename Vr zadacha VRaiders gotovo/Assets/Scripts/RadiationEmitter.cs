@@ -11,6 +11,10 @@ public class RadiationEmitter : MonoBehaviour
     public float particleSpeed = 6f;
     public float sourcePower = 12f;
 
+    [Header("Динамическое время жизни частиц")]
+    [Range(0.2f, 5f)] public float minParticleLife = 1.0f;
+    [Range(0.3f, 8f)] public float maxParticleLife = 2.4f;
+
     [Header("Точная настройка синей точки дула")]
     public float directionOffsetAngle = 180f;
     [Range(0.1f, 1.0f)] public float nozzleHeightRatio = 0.78f; // Высота синей точки от низа тумбы (0.78 = центр ядра башни)
@@ -18,20 +22,48 @@ public class RadiationEmitter : MonoBehaviour
     public float nozzleExtraY = 0f;
 
     private float _accumulator;
+    private Renderer[] _cachedRenderers;
+
+    private void Awake()
+    {
+        _cachedRenderers = GetComponentsInChildren<Renderer>(true);
+    }
+
+    private void OnEnable()
+    {
+        if (SimulationCore.Instance != null)
+            SimulationCore.Instance.RegisterEmitter(this);
+    }
+
+    private void OnDisable()
+    {
+        if (SimulationCore.Instance != null)
+            SimulationCore.Instance.UnregisterEmitter(this);
+    }
 
     private void Update()
     {
-        if (SimulationCore.Instance == null || SimulationCore.Instance.IsPaused) return;
+        SimulationCore sim = SimulationCore.Instance;
+        if (sim == null || sim.IsPaused) return;
 
-        float dt = Time.deltaTime * SimulationCore.Instance.TimeScale;
-        _accumulator += emissionRate * dt;
+        float dt = Mathf.Min(Time.deltaTime, 0.1f) * sim.TimeScale;
+        _accumulator = Mathf.Min(_accumulator + emissionRate * dt, 256f);
+
+        if (_accumulator < 1f) return;
+
+        Vector3 forwardFlat = GetFlatForward();
+        Vector3 spawnPos = GetNozzlePosition(forwardFlat);
+
+        float lowLife = Mathf.Min(minParticleLife, maxParticleLife);
+        float highLife = Mathf.Max(minParticleLife, maxParticleLife);
+        float powerFactor = Mathf.Clamp(sourcePower / 12f, 0.5f, 2f);
 
         while (_accumulator >= 1f)
         {
             _accumulator -= 1f;
-            Vector3 dir = GetEmissionDirection();
-            Vector3 spawnPos = GetNozzlePosition();
-            SimulationCore.Instance.SpawnParticle(spawnPos, dir * particleSpeed, sourcePower);
+            Vector3 dir = GetEmissionDirection(forwardFlat);
+            float dynamicLife = Random.Range(lowLife, highLife) * powerFactor;
+            sim.SpawnParticle(spawnPos, dir * particleSpeed, sourcePower, dynamicLife);
         }
     }
 
@@ -43,21 +75,35 @@ public class RadiationEmitter : MonoBehaviour
     // Возвращает точные координаты синей точки в верхней части излучателя
     public Vector3 GetNozzlePosition()
     {
-        Component[] rends = GetComponentsInChildren(typeof(Renderer));
-        if (rends.Length > 0)
-        {
-            Renderer first = rends[0] as Renderer;
-            Bounds b = first.bounds;
-            for (int i = 0; i < rends.Length; i++)
-            {
-                Renderer r = rends[i] as Renderer;
-                if (r != null) b.Encapsulate(r.bounds);
-            }
+        return GetNozzlePosition(GetFlatForward());
+    }
 
-            Vector3 forward = GetFlatForward();
+    private Vector3 GetNozzlePosition(Vector3 forward)
+    {
+        if (_cachedRenderers == null || _cachedRenderers.Length == 0)
+            _cachedRenderers = GetComponentsInChildren<Renderer>(true);
+
+        bool hasBounds = false;
+        Bounds b = default;
+        for (int i = 0; i < _cachedRenderers.Length; i++)
+        {
+            Renderer r = _cachedRenderers[i];
+            if (r == null) continue;
+            if (!hasBounds)
+            {
+                b = r.bounds;
+                hasBounds = true;
+            }
+            else
+            {
+                b.Encapsulate(r.bounds);
+            }
+        }
+
+        if (hasBounds)
+        {
             float exactY = b.min.y + b.size.y * nozzleHeightRatio + nozzleExtraY;
             float forwardOffset = Mathf.Max(b.extents.x, b.extents.z) * nozzleForwardRatio;
-
             return new Vector3(b.center.x, exactY, b.center.z) + forward * forwardOffset;
         }
 
@@ -76,10 +122,8 @@ public class RadiationEmitter : MonoBehaviour
         return Quaternion.AngleAxis(directionOffsetAngle, Vector3.up) * dir;
     }
 
-    private Vector3 GetEmissionDirection()
+    private Vector3 GetEmissionDirection(Vector3 forwardFlat)
     {
-        Vector3 forwardFlat = GetFlatForward();
-
         switch (mode)
         {
             case BeamMode.Beam:
